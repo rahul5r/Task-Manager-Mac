@@ -117,7 +117,7 @@ Outputs are generated in `dist/` (git-ignored):
 
 ## Versioning & Automatic Release Pipeline
 
-Every push to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on a native Apple Silicon `macos-15` runner:
+Every push to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on a native Apple Silicon `macos-latest` (macOS 26 `arm64`) runner:
 
 - **First release:** When tag `v1.0.0` does not exist yet, publishes **`v1.0.0`**.
 - **Subsequent pushes to `main`:** Automatically increments the patch version (`v1.0.1`, `v1.0.2`, ...) from existing git tags — without committing back to `main` (zero infinite loops).
