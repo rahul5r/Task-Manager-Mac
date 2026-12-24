@@ -1,0 +1,103 @@
+name: Build and Release DMG
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional explicit version (e.g. 1.1.0). Leave blank to auto-resolve from VERSION and git tags."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-dmg:
+    name: Build .app & Release .dmg
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            NEXT="${INPUT_VERSION#v}"
+          else
+            BASE="$(tr -d '[:space:]' < VERSION)"
+            BASE="${BASE#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+            MAJOR="${MAJOR:-1}"
+            MINOR="${MINOR:-0}"
+            PATCH="${PATCH:-0}"
+
+            if ! git rev-parse -q --verify "refs/tags/v${MAJOR}.${MINOR}.${PATCH}" >/dev/null; then
+              NEXT="${MAJOR}.${MINOR}.${PATCH}"
+            else
+              HIGHEST_PATCH="$PATCH"
+              while IFS= read -r TAG; do
+                [[ -z "$TAG" ]] && continue
+                VER="${TAG#v}"
+                if [[ "$VER" =~ ^${MAJOR}\.${MINOR}\.([0-9]+)$ ]]; then
+                  P="${BASH_REMATCH[1]}"
+                  if (( P > HIGHEST_PATCH )); then
+                    HIGHEST_PATCH="$P"
+                  fi
+                fi
+              done < <(git tag -l "v${MAJOR}.${MINOR}.*")
+              NEXT="${MAJOR}.${MINOR}.$((HIGHEST_PATCH + 1))"
+            fi
+          fi
+
+          TAG="v${NEXT}"
+          echo "version=${NEXT}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${TAG}"
+
+      - name: Build Task Manager.app & .dmg
+        run: |
+          chmod +x scripts/build-dmg.sh scripts/generate-icon.swift
+          ./scripts/build-dmg.sh "${{ steps.version.outputs.version }}"
+
+      - name: Verify DMG & code signature
+        run: |
+          codesign --verify --deep --strict "dist/Task Manager.app"
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Create git tag & GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            git tag -a "${TAG}" -m "Task Manager ${TAG}"
+            git push origin "${TAG}"
+          fi
+
+          gh release create "${TAG}" \
+            "dist/TaskManager-v${VERSION}-arm64.dmg" \
+            "dist/SHA256SUMS.txt" \
+            --title "Task Manager ${TAG}" \
+            --generate-notes
+
